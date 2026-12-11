@@ -43,10 +43,10 @@ export function ProjectSidebar({
 
   async function handleCreate(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const trimmed = name.trim();
-    if (!trimmed) {
+    if (pending) {
       return;
     }
+    const trimmed = name.trim() || "未命名项目";
 
     setPending(true);
     try {
@@ -92,10 +92,10 @@ export function ProjectSidebar({
             id="new-project-name"
             value={name}
             onChange={(event) => setName(event.target.value)}
-            placeholder="输入项目名称"
+            placeholder="项目名称（可选）"
             disabled={pending}
           />
-          <Button type="submit" variant="primary" className="px-3" disabled={pending || !name.trim()}>
+          <Button type="submit" variant="primary" className="px-3" disabled={pending}>
             <Plus className="size-4" aria-hidden="true" />
             新建
           </Button>
@@ -117,7 +117,7 @@ export function ProjectSidebar({
 
         {!isLoading && projects.length === 0 ? (
           <div className="rounded-xl border border-dashed border-zinc-700 bg-zinc-900/40 p-4 text-sm leading-6 text-zinc-400">
-            还没有项目。输入一个名称创建项目，然后从示例提示词开始生成第一个原型。
+            还没有项目。点击新建创建项目，然后从示例提示词开始生成第一个原型。
           </div>
         ) : null}
 

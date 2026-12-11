@@ -8,6 +8,8 @@ import type {
   SseErrorEvent,
   SseEventType,
   SseStatusEvent,
+  SseCodeEvent,
+  LiveGenerationDTO,
 } from "@/types/contracts";
 
 type StreamPhase = SseStatusEvent["phase"] | null;
@@ -28,6 +30,7 @@ type ParsedFrame = {
 const knownEvents = new Set<SseEventType>([
   "status",
   "delta",
+  "code",
   "artifact",
   "done",
   "error",
@@ -105,9 +108,12 @@ async function readHttpError(response: Response) {
 export function useSseChat(callbacks: UseSseChatCallbacks = {}) {
   const callbacksRef = useRef(callbacks);
   const abortRef = useRef<AbortController | null>(null);
+  const startedAtRef = useRef(0);
   const [isStreaming, setIsStreaming] = useState(false);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [phase, setPhase] = useState<StreamPhase>(null);
   const [error, setError] = useState<string | null>(null);
+  const [generation, setGeneration] = useState<LiveGenerationDTO | null>(null);
 
   useEffect(() => {
     callbacksRef.current = callbacks;
@@ -115,12 +121,27 @@ export function useSseChat(callbacks: UseSseChatCallbacks = {}) {
 
   useEffect(() => {
     return () => {
-      abortRef.current?.abort();
+      const controller = abortRef.current;
+      abortRef.current = null;
+      controller?.abort();
     };
+  }, []);
+
+  useEffect(() => {
+    if (!isStreaming) return;
+    const timer = window.setInterval(() => {
+      setElapsedSeconds(Math.floor((Date.now() - startedAtRef.current) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [isStreaming]);
+
+  const stopGeneration = useCallback(() => {
+    abortRef.current?.abort(new DOMException("已停止生成，可以修改需求后重新发送。", "AbortError"));
   }, []);
 
   const emitError = useCallback((message: string) => {
     setError(message);
+    setGeneration(previous => previous ? { ...previous, state: "interrupted" } : null);
     callbacksRef.current.onError?.(message);
   }, []);
 
@@ -129,10 +150,52 @@ export function useSseChat(callbacks: UseSseChatCallbacks = {}) {
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
+      startedAtRef.current = Date.now();
+      setElapsedSeconds(0);
       setIsStreaming(true);
       setPhase(null);
       setError(null);
+      setGeneration({
+        requestId: crypto.randomUUID(), projectId: request.projectId,
+        files: [], state: "generating",
+      });
 
+      const pendingCode = new Map<string, string>();
+      let codeTimer: ReturnType<typeof setTimeout> | undefined;
+      const flushCode = () => {
+        clearTimeout(codeTimer);
+        codeTimer = undefined;
+        if (!pendingCode.size || abortRef.current !== controller) return;
+        const updates = new Map(pendingCode);
+        pendingCode.clear();
+        setGeneration(previous => {
+          if (!previous || previous.projectId !== request.projectId) return previous;
+          const files = previous.files.map(file => ({ ...file }));
+          for (const [path, text] of updates) {
+            const file = files.find(item => item.path === path);
+            if (file) file.content += text;
+            else files.push({ path, content: text });
+          }
+          return { ...previous, files };
+        });
+      };
+      const collectCode = (data: unknown) => {
+        const code = data as Partial<SseCodeEvent> | null;
+        if (!code || typeof code.path !== "string" || typeof code.text !== "string") return;
+        pendingCode.set(code.path, (pendingCode.get(code.path) ?? "") + code.text);
+        if (!codeTimer) codeTimer = setTimeout(flushCode, 50);
+      };
+      const completeGeneration = () => {
+        flushCode();
+        setGeneration(previous => previous ? { ...previous, state: "complete" } : null);
+      };
+      const acceptArtifact = (artifact: SseArtifactEvent) => {
+        flushCode();
+        setGeneration(previous => previous ? { ...previous, files: artifact.files } : null);
+        callbacksRef.current.onArtifact?.(artifact);
+      };
+
+      let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
       try {
         const response = await fetch("/api/chat", {
           method: "POST",
@@ -154,7 +217,7 @@ export function useSseChat(callbacks: UseSseChatCallbacks = {}) {
           return;
         }
 
-        const reader = response.body.getReader();
+        reader = response.body.getReader();
         const decoder = new TextDecoder();
         let buffer = "";
         let streamDone = false;
@@ -186,12 +249,15 @@ export function useSseChat(callbacks: UseSseChatCallbacks = {}) {
                 }
               }
 
+              if (frame.event === "code") collectCode(frame.data);
+
               if (frame.event === "artifact") {
-                callbacksRef.current.onArtifact?.(frame.data as SseArtifactEvent);
+                acceptArtifact(frame.data as SseArtifactEvent);
               }
 
               if (frame.event === "done") {
                 receivedTerminalEvent = true;
+                completeGeneration();
                 callbacksRef.current.onDone?.(frame.data as SseDoneEvent);
                 streamDone = true;
                 break;
@@ -199,6 +265,7 @@ export function useSseChat(callbacks: UseSseChatCallbacks = {}) {
 
               if (frame.event === "error") {
                 receivedTerminalEvent = true;
+                flushCode();
                 emitError(getErrorMessage(frame.data));
                 streamDone = true;
                 break;
@@ -209,7 +276,7 @@ export function useSseChat(callbacks: UseSseChatCallbacks = {}) {
           }
         }
 
-        if (buffer.trim()) {
+        if (!receivedTerminalEvent && buffer.trim()) {
           const frame = parseFrame(buffer);
           if (frame?.event === "status") {
             const status = frame.data as SseStatusEvent;
@@ -224,12 +291,15 @@ export function useSseChat(callbacks: UseSseChatCallbacks = {}) {
             }
           }
 
+          if (frame?.event === "code") collectCode(frame.data);
+
           if (frame?.event === "artifact") {
-            callbacksRef.current.onArtifact?.(frame.data as SseArtifactEvent);
+            acceptArtifact(frame.data as SseArtifactEvent);
           }
 
           if (frame?.event === "done") {
             receivedTerminalEvent = true;
+            completeGeneration();
             callbacksRef.current.onDone?.(frame.data as SseDoneEvent);
           }
 
@@ -242,18 +312,25 @@ export function useSseChat(callbacks: UseSseChatCallbacks = {}) {
         if (!receivedTerminalEvent) {
           emitError("生成连接意外中断，请重试");
         }
-      } catch (caught) {
-        if (caught instanceof DOMException && caught.name === "AbortError") {
+      } catch {
+        if (controller.signal.aborted) {
+          if (abortRef.current === controller) {
+            const reason = controller.signal.reason;
+            emitError(reason instanceof Error ? reason.message : "生成已停止，请重新发送。");
+          }
           return;
         }
 
         emitError("生成连接中断，请稍后重试");
       } finally {
+        flushCode();
+        clearTimeout(codeTimer);
+        await reader?.cancel().catch(() => {});
         if (abortRef.current === controller) {
           abortRef.current = null;
+          setIsStreaming(false);
+          setPhase(null);
         }
-        setIsStreaming(false);
-        setPhase(null);
       }
     },
     [emitError],
@@ -261,8 +338,11 @@ export function useSseChat(callbacks: UseSseChatCallbacks = {}) {
 
   return {
     sendMessage,
+    stopGeneration,
     isStreaming,
+    elapsedSeconds,
     phase,
     error,
+    generation,
   };
 }

@@ -1,9 +1,14 @@
 "use client";
 
 import { Download } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { SnapshotDTO } from "@/types/contracts";
-import { composeSrcDoc } from "@/lib/sandbox/compose";
+import {
+  composePreviewSrcDoc,
+  isStorageEntries,
+  PREVIEW_STORAGE_PREFIX,
+  type StorageEntries,
+} from "@/lib/sandbox/storage";
 import { Button } from "@/components/ui/Button";
 
 type PreviewFrameProps = {
@@ -14,15 +19,44 @@ type PreviewFrameProps = {
 export function PreviewFrame({ snapshot, projectId }: PreviewFrameProps) {
   const [srcDoc, setSrcDoc] = useState("");
   const [composeError, setComposeError] = useState<string | null>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
 
   useEffect(() => {
-    if (!snapshot) {
+    if (!snapshot || !projectId) {
       return;
     }
 
+    const channel = crypto.randomUUID();
+    const storageKey = `${PREVIEW_STORAGE_PREFIX}${projectId}`;
+    function onPreviewMessage(event: MessageEvent) {
+      if (event.source !== frameRef.current?.contentWindow || event.origin !== "null") {
+        return;
+      }
+      const data = event.data;
+      if (!data || data.channel !== channel) {
+        return;
+      }
+      if (data.type === "atoms-preview-storage" && isStorageEntries(data.entries)) {
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(data.entries));
+        } catch {
+          setComposeError("浏览器无法保存应用数据，请检查存储权限或可用空间。");
+        }
+      } else if (data.type === "atoms-preview-error" && typeof data.message === "string") {
+        setComposeError(`应用运行出错：${data.message}`);
+      }
+    }
+    window.addEventListener("message", onPreviewMessage);
     const timer = window.setTimeout(() => {
       try {
-        setSrcDoc(composeSrcDoc(snapshot.files));
+        let entries: StorageEntries = [];
+        try {
+          const saved: unknown = JSON.parse(localStorage.getItem(storageKey) ?? "[]");
+          if (isStorageEntries(saved)) entries = saved;
+        } catch {
+          // Storage may be unavailable; the preview still works in memory.
+        }
+        setSrcDoc(composePreviewSrcDoc(snapshot.files, entries, channel));
         setComposeError(null);
       } catch (error) {
         setSrcDoc("");
@@ -30,8 +64,11 @@ export function PreviewFrame({ snapshot, projectId }: PreviewFrameProps) {
       }
     }, 300);
 
-    return () => window.clearTimeout(timer);
-  }, [snapshot]);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("message", onPreviewMessage);
+    };
+  }, [snapshot, projectId]);
 
   const canExport = Boolean(projectId && snapshot);
 
@@ -85,6 +122,7 @@ export function PreviewFrame({ snapshot, projectId }: PreviewFrameProps) {
           </div>
         ) : (
           <iframe
+            ref={frameRef}
             title="原型沙箱预览"
             className="h-full w-full rounded-2xl border border-zinc-800 bg-white"
             sandbox="allow-scripts allow-forms allow-modals"

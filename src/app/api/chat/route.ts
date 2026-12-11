@@ -8,6 +8,7 @@ import type {
   SseErrorEvent,
   SseEventType,
   SseStatusEvent,
+  SseCodeEvent,
 } from '@/types/contracts'
 
 const encoder = new TextEncoder()
@@ -25,8 +26,8 @@ export async function POST(request: Request) {
     return Response.json({ message: '请求体必须是 JSON' }, { status: 400 })
   }
 
-  const projectId = body.projectId?.trim()
-  const message = body.message?.trim()
+  const projectId = typeof body?.projectId === 'string' ? body.projectId.trim() : ''
+  const message = typeof body?.message === 'string' ? body.message.trim() : ''
 
   if (!projectId || !message) {
     return Response.json(
@@ -44,33 +45,54 @@ export async function POST(request: Request) {
     return Response.json({ message: '项目不存在' }, { status: 400 })
   }
 
+  const abort = new AbortController()
+  let closed = false
+  const onAbort = () => abort.abort(request.signal.reason)
+  if (request.signal.aborted) onAbort()
+  else request.signal.addEventListener('abort', onAbort, { once: true })
+
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
+      const send = <T>(event: SseEventType, data: T) => {
+        if (!closed && !abort.signal.aborted) controller.enqueue(sseFrame(event, data))
+      }
+      const heartbeat = setInterval(() => {
+        if (!closed && !abort.signal.aborted) {
+          controller.enqueue(encoder.encode(': heartbeat\n\n'))
+        }
+      }, 10_000)
       try {
-        controller.enqueue(
-          sseFrame<SseStatusEvent>('status', { phase: 'thinking' }),
-        )
+        send<SseStatusEvent>('status', { phase: 'thinking' })
 
-        for await (const event of runProjectGeneration({ projectId, message })) {
-          if (event.type === 'delta') {
-            controller.enqueue(
-              sseFrame<SseDeltaEvent>('delta', { text: event.text }),
-            )
+        for await (const event of runProjectGeneration({ projectId, message, signal: abort.signal })) {
+          if (event.type === 'status') {
+            send<SseStatusEvent>('status', event.data)
+          } else if (event.type === 'delta') {
+            send<SseDeltaEvent>('delta', { text: event.text })
+          } else if (event.type === 'code') {
+            send<SseCodeEvent>('code', event.data)
           } else if (event.type === 'artifact') {
-            controller.enqueue(
-              sseFrame<SseArtifactEvent>('artifact', event.data),
-            )
+            send<SseArtifactEvent>('artifact', event.data)
           } else {
-            controller.enqueue(sseFrame<SseDoneEvent>('done', event.data))
+            send<SseDoneEvent>('done', event.data)
           }
         }
       } catch (error) {
         const detail =
           error instanceof Error ? error.message : '生成链路发生未知错误'
-        controller.enqueue(sseFrame<SseErrorEvent>('error', { message: detail }))
+        send<SseErrorEvent>('error', { message: detail })
       } finally {
-        controller.close()
+        clearInterval(heartbeat)
+        request.signal.removeEventListener('abort', onAbort)
+        if (!closed) {
+          closed = true
+          controller.close()
+        }
       }
+    },
+    cancel() {
+      closed = true
+      abort.abort(new DOMException('生成连接已关闭', 'AbortError'))
     },
   })
 

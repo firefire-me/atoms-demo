@@ -231,7 +231,7 @@ export default function Home() {
     selectedProjectId && currentProject?.id !== selectedProjectId && !workspaceError,
   );
 
-  const { sendMessage, isStreaming, phase, error: chatError } = useSseChat({
+  const { sendMessage, stopGeneration, isStreaming, elapsedSeconds, phase, generation, error: chatError } = useSseChat({
     onDelta: (text) => {
       const assistantId = streamAssistantIdRef.current;
       const streamingProjectId = streamingProjectIdRef.current;
@@ -417,7 +417,7 @@ export default function Home() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-background text-foreground">
+    <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background text-foreground">
       <header className="flex h-14 shrink-0 items-center justify-between border-b border-zinc-800 bg-[#0a0a0a] px-5">
         <div className="flex items-center gap-3">
           <div className="grid size-8 place-items-center rounded-xl border border-zinc-700 bg-zinc-900 text-sm font-bold">
@@ -457,11 +457,14 @@ export default function Home() {
               messages={view.messages}
               draft={draft}
               isStreaming={isStreaming}
+              elapsedSeconds={elapsedSeconds}
+              generation={generation?.projectId === selectedProjectId ? generation : null}
               phase={phase}
               error={chatError}
               disabled={!view.currentProject}
               onDraftChange={setDraft}
               onSend={handleSend}
+              onStop={stopGeneration}
             />
           </div>
 

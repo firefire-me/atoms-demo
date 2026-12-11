@@ -2,20 +2,25 @@
 
 import { Send, Sparkles } from "lucide-react";
 import type { FormEvent } from "react";
-import type { MessageDTO, SseStatusEvent } from "@/types/contracts";
+import { useEffect, useRef } from "react";
+import type { LiveGenerationDTO, MessageDTO, SseStatusEvent } from "@/types/contracts";
 import { SAMPLE_PROMPTS } from "@/types/contracts";
 import { Button } from "@/components/ui/Button";
 import { Textarea } from "@/components/ui/Input";
+import { GenerationProgress } from "./GenerationProgress";
 
 type ChatPanelProps = {
   messages: MessageDTO[];
   draft: string;
   isStreaming: boolean;
+  elapsedSeconds: number;
+  generation: LiveGenerationDTO | null;
   phase: SseStatusEvent["phase"] | null;
   error: string | null;
   disabled: boolean;
   onDraftChange: (value: string) => void;
   onSend: (message?: string) => void;
+  onStop: () => void;
 };
 
 const phaseText: Record<SseStatusEvent["phase"], string> = {
@@ -35,15 +40,33 @@ export function ChatPanel({
   messages,
   draft,
   isStreaming,
+  elapsedSeconds,
+  generation,
   phase,
   error,
   disabled,
   onDraftChange,
   onSend,
+  onStop,
 }: ChatPanelProps) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const followRef = useRef(true);
+  const generatedCharacters = generation?.files.reduce((total, file) => total + file.content.length, 0) ?? 0;
+
+  useEffect(() => {
+    if (followRef.current && scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    }
+  }, [messages, generatedCharacters, generation?.state]);
+
+  function send(message?: string) {
+    followRef.current = true;
+    onSend(message);
+  }
+
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    onSend(draft);
+    send(draft);
   }
 
   const canSend = Boolean(draft.trim()) && !isStreaming && !disabled;
@@ -51,18 +74,28 @@ export function ChatPanel({
   return (
     <section className="flex h-full min-h-0 flex-1 flex-col border-r border-zinc-800 bg-zinc-950/45">
       <header className="flex h-16 shrink-0 items-center justify-between border-b border-zinc-800 px-5">
-        <div>
+        <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold text-zinc-100">对话流</p>
-          <p className="text-xs text-zinc-500">描述想法，助手会生成可预览的文件。</p>
+          <p className="truncate text-xs text-zinc-500">描述想法，助手会生成可预览的文件。</p>
         </div>
         {isStreaming ? (
-          <div className="rounded-full border border-zinc-700 bg-zinc-900 px-3 py-1 text-xs text-zinc-300">
-            {phase ? phaseText[phase] : "正在连接生成流"}……
+          <div className="flex shrink-0 items-center gap-2" role="status" aria-live="polite">
+            <span className="whitespace-nowrap rounded-full border border-zinc-700 bg-zinc-900 px-3 py-1 text-xs text-zinc-300">
+              {phase ? phaseText[phase] : "正在连接生成流"} · {elapsedSeconds} 秒
+            </span>
+            <Button size="sm" variant="ghost" onClick={onStop}>停止生成</Button>
           </div>
         ) : null}
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto p-5">
+      <div
+        ref={scrollRef}
+        className="min-h-0 flex-1 overflow-y-auto p-5"
+        onScroll={event => {
+          const element = event.currentTarget;
+          followRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 64;
+        }}
+      >
         {messages.length === 0 ? (
           <div className="flex h-full flex-col justify-center gap-5">
             <div>
@@ -72,7 +105,7 @@ export function ChatPanel({
               </div>
               <h2 className="text-2xl font-semibold text-zinc-50">从一个想法开始</h2>
               <p className="mt-2 max-w-xl text-sm leading-6 text-zinc-400">
-                选择下方卡片填充输入框，也可以直接发送。后端未就绪时，界面会保留当前状态并显示中文错误提示。
+                选择下方卡片填充输入框，也可以直接发送。生成完成后，右侧会自动展示可交互的应用。
               </p>
             </div>
 
@@ -92,7 +125,7 @@ export function ChatPanel({
                     variant="secondary"
                     className="mt-3"
                     disabled={isStreaming || disabled}
-                    onClick={() => onSend(sample.prompt)}
+                    onClick={() => send(sample.prompt)}
                   >
                     直接发送
                   </Button>
@@ -131,6 +164,7 @@ export function ChatPanel({
                 </article>
               );
             })}
+            {generation ? <GenerationProgress key={generation.requestId} generation={generation} /> : null}
           </div>
         )}
       </div>
@@ -155,7 +189,7 @@ export function ChatPanel({
             onKeyDown={(event) => {
               if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
                 event.preventDefault();
-                onSend(draft);
+                send(draft);
               }
             }}
           />

@@ -50,9 +50,9 @@ export function composeSrcDoc(files: FileAsset[]): string {
       'i',
     )
     if (linkTag.test(html)) {
-      html = html.replace(linkTag, `<style>\n${css}\n</style>`)
+      html = html.replace(linkTag, () => `<style>\n${css}\n</style>`)
     } else if (html.includes('</head>')) {
-      html = html.replace('</head>', `  <style>\n${css}\n  </style>\n</head>`)
+      html = html.replace('</head>', () => `  <style>\n${css}\n  </style>\n</head>`)
     }
   }
 
@@ -62,9 +62,9 @@ export function composeSrcDoc(files: FileAsset[]): string {
       'i',
     )
     if (scriptTag.test(html)) {
-      html = html.replace(scriptTag, `<script>\n${js}\n</script>`)
+      html = html.replace(scriptTag, () => `<script>\n${js}\n</script>`)
     } else if (html.includes('</body>')) {
-      html = html.replace('</body>', `  <script>\n${js}\n  </script>\n</body>`)
+      html = html.replace('</body>', () => `  <script>\n${js}\n  </script>\n</body>`)
     }
   }
 

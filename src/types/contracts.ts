@@ -78,6 +78,7 @@ export interface ChatRequest {
 export type SseEventType =
   | 'status'
   | 'delta'
+  | 'code'
   | 'artifact'
   | 'done'
   | 'error';
@@ -89,6 +90,19 @@ export interface SseStatusEvent {
 export interface SseDeltaEvent {
   /** 自然语言回复增量（打字机效果） */
   text: string;
+}
+
+/** Decoded source code increment; incomplete files are for display only. */
+export interface SseCodeEvent {
+  path: string;
+  text: string;
+}
+
+export interface LiveGenerationDTO {
+  requestId: string;
+  projectId: string;
+  files: FileAsset[];
+  state: 'generating' | 'complete' | 'interrupted';
 }
 
 export interface SseArtifactEvent {

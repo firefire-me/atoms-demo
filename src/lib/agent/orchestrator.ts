@@ -2,6 +2,7 @@ import { prisma } from '@/lib/db'
 import { buildSystemPrompt, buildUserPrompt } from '@/lib/agent/prompt'
 import { parseAgentGeneration, parseFileAssetsJson } from '@/lib/agent/parser'
 import { ReplyStreamExtractor } from '@/lib/agent/reply-stream'
+import { FileStreamExtractor } from '@/lib/agent/file-stream'
 import { streamSiliconFlowJson } from '@/lib/llm/siliconflow'
 import { streamMockGeneration } from '@/lib/llm/mock-generator'
 import type {
@@ -9,10 +10,14 @@ import type {
   MessageDTO,
   SseArtifactEvent,
   SseDoneEvent,
+  SseStatusEvent,
+  SseCodeEvent,
 } from '@/types/contracts'
 
 type OrchestratorEvent =
+  | { type: 'status'; data: SseStatusEvent }
   | { type: 'delta'; text: string }
+  | { type: 'code'; data: SseCodeEvent }
   | { type: 'artifact'; data: SseArtifactEvent }
   | { type: 'done'; data: SseDoneEvent }
 
@@ -51,7 +56,9 @@ async function getCurrentFiles(
 export async function* runProjectGeneration(input: {
   projectId: string
   message: string
+  signal?: AbortSignal
 }): AsyncGenerator<OrchestratorEvent> {
+  input.signal?.throwIfAborted()
   const project = await prisma.project.findUnique({
     where: { id: input.projectId },
     select: { id: true, currentSnapshotId: true },
@@ -80,6 +87,7 @@ export async function* runProjectGeneration(input: {
 
   const textStream = process.env.SILICONFLOW_API_KEY?.trim()
     ? streamSiliconFlowJson({
+        signal: input.signal,
         messages: [
           { role: 'system', content: buildSystemPrompt() },
           { role: 'user', content: prompt },
@@ -89,21 +97,34 @@ export async function* runProjectGeneration(input: {
 
   let raw = ''
   let sentDelta = false
+  let startedGenerating = false
   const replyStream = new ReplyStreamExtractor()
+  const fileStream = new FileStreamExtractor()
   for await (const chunk of textStream) {
+    input.signal?.throwIfAborted()
+    if (!startedGenerating) {
+      startedGenerating = true
+      yield { type: 'status', data: { phase: 'generating' } }
+    }
     raw += chunk
     const delta = replyStream.push(chunk)
     if (delta) {
       sentDelta = true
       yield { type: 'delta', text: delta }
     }
+    for (const code of fileStream.push(chunk)) {
+      yield { type: 'code', data: code }
+    }
   }
 
   const generation = parseAgentGeneration(raw)
+  input.signal?.throwIfAborted()
   if (!sentDelta) {
     yield { type: 'delta', text: generation.reply }
   }
 
+  yield { type: 'status', data: { phase: 'persisting' } }
+  input.signal?.throwIfAborted()
   const persisted = await prisma.$transaction(async (tx) => {
     const maxVersion = await tx.snapshot.aggregate({
       where: { projectId: project.id },
@@ -133,6 +154,7 @@ export async function* runProjectGeneration(input: {
         summary: generation.reply,
       },
     })
+    input.signal?.throwIfAborted()
     await tx.project.update({
       where: { id: project.id },
       data: { currentSnapshotId: snapshot.id, updatedAt: new Date() },
