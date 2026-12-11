@@ -1,0 +1,20 @@
+# 本地一键验证容器化部署：docker compose up --build
+# 数据持久化在命名卷 atoms-data，重启不丢
+services:
+  atoms-demo:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "3100:3100"
+    environment:
+      # 留空 SILICONFLOW_API_KEY 即自动走内置 Mock 生成器，主流程仍完整可体验
+      DATABASE_URL: "file:/app/data/prod.db"
+      SILICONFLOW_API_KEY: "${SILICONFLOW_API_KEY:-}"
+      SILICONFLOW_BASE_URL: "https://api.siliconflow.cn/v1"
+      SILICONFLOW_CHAT_MODEL: "deepseek-ai/DeepSeek-V3.1"
+    volumes:
+      - atoms-data:/app/data
+
+volumes:
+  atoms-data:
