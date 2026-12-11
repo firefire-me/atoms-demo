@@ -20,11 +20,17 @@
 | --- | --- |
 | 框架 | Next.js 16（App Router、React 19、Turbopack）+ TypeScript |
 | 样式 | Tailwind CSS v4 + lucide-react |
-| 数据库 | SQLite + Prisma 6（Project / Message / Snapshot 三表） |
+| 数据库 | PostgreSQL（Neon Serverless）+ Prisma 6（Project / Message / Snapshot 三表） |
 | 模型 | 硅基流动 SiliconFlow（OpenAI 兼容协议，DeepSeek-V3.1） |
 | 流式 | SSE（Web ReadableStream） |
 | 预览沙箱 | iframe `srcDoc` + `sandbox` 隔离（禁同源） |
-| 部署 | Docker + 持久卷（Railway / Render） |
+| 部署 | Vercel（Serverless，构建期自动迁移）+ Neon；兼容 Docker / Railway / Render |
+
+## 数据库准备（Neon，一次性）
+
+1. 注册 [Neon](https://neon.tech) 并新建项目，区域选离你近的（如 AWS 亚太）。
+2. 在 **Connection Details** 里把连接模式切到 **Pooled**（主机名带 `-pooler`），复制连接串。
+3. 本地与 Vercel 共用这一条 `DATABASE_URL`，本机无需安装 PostgreSQL。
 
 ## 本地运行（最小路径）
 
@@ -34,10 +40,11 @@ npm install
 
 # 2. 准备环境变量
 cp .env.example .env
-#   填入 SILICONFLOW_API_KEY；留空则自动走 Mock 生成器
+#   DATABASE_URL 填上面复制的 Neon Pooled 连接串
+#   SILICONFLOW_API_KEY 留空则自动走 Mock 生成器
 
-# 3. 初始化数据库
-npx prisma migrate dev
+# 3. 把数据表迁移到 Neon
+npm run db:migrate
 
 # 4. 启动
 npm run dev
@@ -54,21 +61,39 @@ npm run build && npm run start
 
 | 变量 | 说明 |
 | --- | --- |
-| `DATABASE_URL` | SQLite 文件路径，默认 `file:./dev.db` |
+| `DATABASE_URL` | Neon PostgreSQL 的 **Pooled 连接串**（主机名带 `-pooler`），本地与 Vercel 共用同一个 |
 | `SILICONFLOW_API_KEY` | 硅基流动 Key；**留空自动降级 Mock** |
 | `SILICONFLOW_BASE_URL` | 默认 `https://api.siliconflow.cn/v1` |
 | `SILICONFLOW_CHAT_MODEL` | 默认 `deepseek-ai/DeepSeek-V3.1` |
 | `GENERATION_TIMEOUT_MS` | 模型请求总超时，默认 180000 毫秒 |
 | `GENERATION_IDLE_TIMEOUT_MS` | 模型无响应超时，默认 45000 毫秒 |
 
+## Vercel 部署（推荐）
+
+仓库已内置 `vercel-build` 脚本，Vercel 构建时会自动执行 `prisma migrate deploy` 完成建表/升级，无需手动迁移。
+
+1. **推送代码到 GitHub**（确认 `.env` 未被提交，仓库只保留 `.env.example`）。
+2. Vercel → **Add New → Project** → 导入该仓库。
+3. 配置环境变量（二选一）：
+   - 推荐：在 Vercel 项目的 Storage / Marketplace 安装 **Neon 集成**，自动注入 `DATABASE_URL`；
+   - 或手动新增 `DATABASE_URL`（Neon Pooled 串）、`SILICONFLOW_API_KEY`（留空走 Mock）、`SILICONFLOW_BASE_URL`、`SILICONFLOW_CHAT_MODEL`。
+4. 点击 **Deploy**，构建日志中可看到迁移自动执行，完成后拿到 `*.vercel.app` 域名。
+
+注意事项：
+
+- Hobby 计划函数最长执行 60 秒，已在 `api/chat` 设置 `maxDuration = 60`；复杂需求若超时会保留上一可用版本并提示重试，演示可使用 Mock 模式。
+- `vercel.app` 域名在国内网络可能不稳定，正式对外投递建议绑定自定义域名。
+
 ## Docker 部署
 
+数据库使用外部 PostgreSQL（Neon），无需本地数据卷，启动前容器会自动执行 `prisma migrate deploy`。
+
 ```bash
-# 本地验证（数据持久化在命名卷）
+# 先在 .env 或环境变量中提供 Postgres DATABASE_URL，再启动
 docker compose up --build
 
 # 推送 Railway / Render：连接仓库后用根目录 Dockerfile 构建，
-# 挂载持久卷到 /app/data，并配置上述环境变量即可
+# 在平台环境变量里配置 DATABASE_URL 与上述模型变量即可
 ```
 
 ## 架构与关键设计

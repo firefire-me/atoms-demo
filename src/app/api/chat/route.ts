@@ -13,6 +13,10 @@ import type {
 
 const encoder = new TextEncoder()
 
+// Vercel Serverless 函数执行时长上限：Hobby 计划最大 60 秒。
+// 复杂需求若超时，前端会保留上一可用快照并提示重试；Mock 模式生成更快，适合演示。
+export const maxDuration = 60
+
 function sseFrame<T>(event: SseEventType, data: T): Uint8Array {
   return encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
 }

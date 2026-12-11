@@ -1,12 +1,13 @@
 // 原子工坊 Atoms-Demo 数据模型
 // 三表：Project（项目）/ Message（对话消息）/ Snapshot（不可变版本快照）
+// 数据库：PostgreSQL（本地与 Vercel 线上统一连接 Neon，免本地装库）
 
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 

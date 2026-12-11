@@ -1,5 +1,5 @@
 # 本地一键验证容器化部署：docker compose up --build
-# 数据持久化在命名卷 atoms-data，重启不丢
+# 数据库使用外部 PostgreSQL（Neon），DATABASE_URL 从宿主 .env / 环境变量读取，无需本地数据卷
 services:
   atoms-demo:
     build:
@@ -8,13 +8,9 @@ services:
     ports:
       - "3100:3100"
     environment:
+      # 必须提供 Postgres 连接串；未设置时 compose 会直接报错提示
+      DATABASE_URL: "${DATABASE_URL:?请在 .env 或环境变量中提供 Postgres DATABASE_URL}"
       # 留空 SILICONFLOW_API_KEY 即自动走内置 Mock 生成器，主流程仍完整可体验
-      DATABASE_URL: "file:/app/data/prod.db"
       SILICONFLOW_API_KEY: "${SILICONFLOW_API_KEY:-}"
       SILICONFLOW_BASE_URL: "https://api.siliconflow.cn/v1"
       SILICONFLOW_CHAT_MODEL: "deepseek-ai/DeepSeek-V3.1"
-    volumes:
-      - atoms-data:/app/data
-
-volumes:
-  atoms-data:
