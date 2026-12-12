@@ -49,4 +49,4 @@ CREATE UNIQUE INDEX "Snapshot_projectId_version_key" ON "public"."Snapshot"("pro
 ALTER TABLE "public"."Message" ADD CONSTRAINT "Message_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "public"."Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
 
 -- AddForeignKey
-ALTER TABLE "public"."Snapshot" ADD CONSTRAINT "Snapshot_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "public"."Snapshot"("projectId") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "public"."Snapshot" ADD CONSTRAINT "Snapshot_projectId_fkey" FOREIGN KEY ("projectId") REFERENCES "public"."Project"("id") ON DELETE CASCADE ON UPDATE CASCADE;
